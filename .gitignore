@@ -1,0 +1,19 @@
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+*.egg-info/
+.venv/
+venv/
+
+# Experiment outputs
+results/
+
+# Model weights and data (kept outside this repo)
+*.pth
+*.pt
+
+# Editors / OS
+.vscode/
+.idea/
+.DS_Store

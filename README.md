@@ -1,15 +1,106 @@
-# Definitions
-### Core / worker:
-    The Jetson has 4CPU cores. A worker reconstructs holograms one after another.
-### m: 
-    Cores in use
-### Trip:
-    The test that decides if it's too hot
-### Dwell (ds, dc)
-    Minimum time to stay on one core (ds) or four (dc) 
-### Epoch (E):
-    15 second slices, each epoch tries one arm and starts back on four cores
-### Arm /bandit:
-    Arm is a set of four tuples, bandit picks an arm each epoch: usually the best so far, sometimes a random one (epsilon = 25%).
+# paper_edition: thermal-aware scheduling for DPRC hologram reconstruction
 
-* Some of these I wrote a long long time ago, so I don't quite remember what exactly I did. I will go through them a bit more. 
+Experiment code for running the DPRC edge-reconstruction workload on a 4-core
+Jetson under different scheduling schemes, and measuring temperature and
+deadline misses.
+
+A "server" step encodes each input image into a compressed hologram bitstream.
+Worker processes on the Jetson ("edge") then decode and reconstruct holograms
+one after another while the chosen scheme decides which cores they may use.
+
+## Layout
+
+```
+paper_edition/
+├── run_holography.py          entry point (same as `python -m holosched`)
+├── holosched/
+│   ├── cli.py                 argument parsing and the experiment run loop
+│   ├── jetson.py              sensors, core affinity, governor / trip-point setup, start window
+│   ├── dprc.py                DPRC model loading, server encode, edge reconstruct
+│   ├── worker.py              edge worker process
+│   ├── metrics.py             deadline and thermal metrics
+│   ├── paths.py               where DPRC, weights, images and results live
+│   └── schemes/
+│       ├── static.py          concurrent, baseline, dvfs, sequential
+│       ├── bandit.py          arm generation and epsilon-greedy bandit
+│       ├── trajectory.py      shared adaptive scheduler loop (Algorithm 1)
+│       ├── threshold_dwell.py
+│       └── predictive_headroom.py
+└── tests/                     unit tests (no Jetson, torch or DPRC needed)
+```
+
+## Expected surrounding folders
+
+The code looks for DPRC and the inputs one level up from this folder:
+
+```
+<repo root>/
+├── DPRC/codes/                DPRC code (networks.py, reconstruction.py, utils/)
+├── DPRC/pretrain_networks/    model_r.pth, model_g.pth, model_b.pth
+├── ICCD_2026/input.png        default input image
+└── paper_edition/             this project; results go to paper_edition/results/
+```
+
+Use `--weights`, `--images` and `--out-dir` to point elsewhere.
+
+## Running
+
+```bash
+pip install -r requirements.txt   # plus DPRC's own requirements
+
+# one scheme, configuring governor/clock/trip points for it (needs sudo)
+python run_holography.py --scheme threshold_dwell --prepare-platform
+
+python run_holography.py --scheme dvfs --prepare-platform --jobs 256 --deadline 1.0
+python run_holography.py --help
+```
+
+Each run writes `results/<scheme>_<timestamp>/` with `jobs.csv`, `thermal.csv`,
+`control_ticks.csv`, `epochs.json` and `summary.json`.
+
+`--no-affinity --skip-start-window` gives a functional dry run on a machine
+without `sched_setaffinity`; it is not a valid measurement.
+
+## Schemes
+
+| Scheme | Workers | Placement | Clock |
+|---|---|---|---|
+| `concurrent` | 4 | worker *i* pinned to core *i* | locked at max |
+| `baseline` | 4 | Linux decides | locked at max |
+| `dvfs` | 4 | Linux decides | stock governor, kernel throttles at 45 C |
+| `sequential` | 1 | first core | locked at max |
+| `threshold_dwell` | 4 | adaptive: consolidate onto one core when hot | locked at max |
+| `predictive_headroom` | 4 | adaptive: consolidate when the *predicted* temperature is hot | locked at max |
+
+## Definitions
+
+**Core / worker** — The Jetson has 4 CPU cores. A worker is a process that
+reconstructs holograms one after another.
+
+**m** — Number of cores in use (4 when spread, 1 when consolidated).
+
+**Trip** — The test that decides it is too hot and the workers should consolidate
+onto one core. Threshold Dwell trips when the temperature reaches `theta_hi`;
+Predictive Headroom trips when the temperature extrapolated `L` seconds ahead
+reaches `theta_trip`.
+
+**Dwell (d_s, d_c)** — Minimum time to stay consolidated on one core (`d_s`) or
+spread on four cores (`d_c`) after a switch.
+
+**Epoch (E)** — 15-second slices. Each epoch tries one arm and starts on four cores.
+
+**Arm / bandit** — An arm is one set of the four scheme parameters, e.g.
+`(theta_hi, theta_lo, d_s, d_c)`. There are 16 arms: every combination of
+"centre minus half-width" and "centre plus half-width" for each parameter,
+clipped to hard bounds. Each epoch the epsilon-greedy bandit picks an arm:
+usually the best so far, a random one with probability epsilon = 25%. An arm's
+reward is the mean of `clock MHz x m` over its control ticks.
+
+The arm centres, half-widths and bounds are at the top of
+`holosched/schemes/threshold_dwell.py` and `predictive_headroom.py`.
+
+## Tests
+
+```bash
+python -m pytest
+```
