@@ -28,28 +28,33 @@ thermal_management/
 │       ├── threshold_dwell.py
 │       └── predictive_headroom.py
 ├── tests/                     unit tests (no Jetson, torch or DPRC needed)
+├── data/input.png             default input image
+├── DPRC/                      vendored DPRC code and its modified CompressAI (see below)
 ├── setup.cfg, setup.py        package metadata (setup.cfg, so Python 3.6 setuptools can read it)
 └── pyproject.toml             build system, ruff and ty config
 ```
 
-## Expected surrounding folders
+## DPRC
 
-The code looks for DPRC and the inputs one level up from this folder:
+`DPRC/` is the upstream DPRC code ([Wang et al., SIGGRAPH 2022](https://dl.acm.org/doi/10.1145/3528223.3530070)),
+vendored as received, so it is excluded from ruff and ty. holosched puts
+`DPRC/codes` on `sys.path` and imports `networks`, `reconstruction` and `utils.utils`
+from it. Before the first run:
 
-```
-<repo root>/
-├── DPRC/codes/                DPRC code (networks.py, reconstruction.py, utils/)
-├── DPRC/pretrain_networks/    model_r.pth, model_g.pth, model_b.pth
-├── ICCD_2026/input.png        default input image
-└── thermal_management/        this project; results go to thermal_management/results/
-```
+1. Install DPRC's modified CompressAI (a library from another source will not decode
+   the bitstreams correctly): `pip install DPRC/external_libraries/compressai`.
+   DPRC also needs `opencv-python`, `scipy`, `scikit-image`, `torchvision`, `tqdm`
+   and `autograd`; see `DPRC/environment_dprc.yaml`.
+2. Put the trained weights (not in git) in `DPRC/pretrain_networks/` as
+   `model_r.pth`, `model_g.pth`, `model_b.pth`.
 
-Use `--weights`, `--images` and `--out-dir` to point elsewhere.
+The default input is `data/input.png` and results go to `results/`; use `--weights`,
+`--images` and `--out-dir` to point elsewhere.
 
 ## Running
 
 ```bash
-pip install -e .                  # plus DPRC's own requirements
+pip install -e .                  # plus DPRC's requirements, see above
 
 # one scheme, configuring governor/clock/trip points for it (needs sudo)
 python run_holography.py --scheme threshold_dwell --prepare-platform

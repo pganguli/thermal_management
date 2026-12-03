@@ -17,6 +17,8 @@ pythonpath = ["."]  # import holosched without installing it
 [tool.ruff]
 target-version = "py37"
 line-length = 100
+# Vendored upstream code (DPRC and its modified CompressAI): kept as received.
+extend-exclude = ["DPRC"]
 
 [tool.ruff.lint]
 select = [
@@ -44,6 +46,9 @@ known-first-party = ["holosched"]
 [tool.ty.environment]
 python-version = "3.7"
 
+[tool.ty.src]
+exclude = ["DPRC"]
+
 [tool.ty.analysis]
-# DPRC is imported at runtime from the sibling checkout (see holosched/paths.py).
+# DPRC/codes is put on sys.path at runtime (see holosched/paths.py).
 allowed-unresolved-imports = ["networks", "reconstruction", "utils.**"]
