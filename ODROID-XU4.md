@@ -41,13 +41,29 @@ and pip's `--no-deps`/`--no-build-isolation`: otherwise pip tries to fetch torch
 and fails.
 
 The XU4 has 2 GB of RAM, and the run starts four worker processes that each load the
-model. Add swap before the first run so an out-of-memory kill doesn't end it silently:
+model. Add swap before the first run so an out-of-memory kill doesn't end it silently.
+Use **zram**, a swap device held compressed in RAM, so nothing is ever written to the
+SD card or eMMC. (zswap would not avoid that: it only compresses pages on their way
+to an ordinary swap device and writes the overflow there.)
 
 ```bash
-sudo fallocate -l 2G /swapfile && sudo chmod 600 /swapfile
-sudo mkswap /swapfile && sudo swapon /swapfile
-echo '/swapfile none swap sw 0 0' | sudo tee -a /etc/fstab
+sudo apt install -y zram-tools
+printf 'ALGO=lz4\nPERCENT=50\nPRIORITY=100\n' | sudo tee /etc/default/zramswap
+sudo systemctl restart zramswap
+swapon --show        # expect only /dev/zram0
 ```
+
+`PERCENT=50` makes the zram device half of RAM, measured before compression. lz4 is the
+fastest option, while `zstd` compresses better at more CPU cost. Most of what fills memory
+here is model weights, which compress poorly, so expect less headroom than the
+nominal size; watch `free -m` during the smoke test.
+
+If `swapon --show` also lists a swap file or partition (some images create one on the SD
+card or eMMC), switch it off now with `sudo swapoff <path>` and permanently by removing
+its line from `/etc/fstab`.
+
+Swap activity also makes timing noisier. If a run swaps (`vmstat 1`, columns `si`/`so`),
+its job times are not comparable with runs that don't.
 
 ## 2. Install the code
 
