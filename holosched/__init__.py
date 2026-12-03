@@ -1,1 +1,1 @@
-"""Thermal-aware scheduling of DPRC hologram reconstruction on a 4-core Jetson."""
+"""Thermal-aware scheduling of DPRC hologram reconstruction (Jetson Nano, Odroid XU4)."""

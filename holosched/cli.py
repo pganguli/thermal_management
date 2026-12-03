@@ -28,19 +28,32 @@ from typing import Any, Dict, List, Mapping, Optional, Sequence
 
 from . import paths
 from ._typing import Row
-from .dprc import ModelArgs, load_dprc, load_target_amplitude, server_encode
-from .jetson import (
+from .board import (
+    BOARDS,
     CLOCK,
-    JetsonPlatform,
+    Board,
+    SysfsPlatform,
     describe_platform,
+    detect_board,
+    find_thermal_zones,
     prepare_platform,
     wait_for_start_window,
 )
+from .dprc import ModelArgs, load_dprc, load_target_amplitude, server_encode
 from .metrics import Metrics, compute_deadline_metrics, compute_thermal_metrics
 from .schemes import SCHEMES
 from .worker import edge_worker
 
 IMAGE_EXTENSIONS = (".png", ".jpg", ".jpeg", ".bmp")
+
+
+class HelpFormatter(argparse.ArgumentDefaultsHelpFormatter):
+    """Show defaults in --help, except ``None`` (the help text says what happens then)."""
+
+    def _get_help_string(self, action: argparse.Action) -> str:
+        if action.default is None:
+            return action.help or ""
+        return super()._get_help_string(action) or ""
 
 
 def write_csv(
@@ -63,14 +76,16 @@ def write_csv(
 def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
     p = argparse.ArgumentParser(
         description="Run the DPRC edge-reconstruction workload under one scheduling scheme.",
-        formatter_class=argparse.ArgumentDefaultsHelpFormatter,
+        formatter_class=HelpFormatter,
     )
 
     run = p.add_argument_group("run")
     run.add_argument("--scheme", required=True, choices=sorted(SCHEMES))
     run.add_argument("--jobs", type=int, default=128)
     run.add_argument("--deadline", type=float, default=1.0, help="job deadline D in seconds")
-    run.add_argument("--cores", type=int, nargs="+", default=[0, 1, 2, 3])
+    run.add_argument(
+        "--cores", type=int, nargs="+", default=None, help="worker cores (default: the board's)"
+    )
     run.add_argument("--out-dir", default=paths.DEFAULT_OUT_DIR)
     run.add_argument(
         "--save-recon",
@@ -79,9 +94,20 @@ def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
     )
 
     plat = p.add_argument_group("platform")
-    plat.add_argument("--thermal-path", default="/sys/class/thermal/thermal_zone1/temp")
     plat.add_argument(
-        "--freq-path", default="/sys/devices/system/cpu/cpu0/cpufreq/scaling_cur_freq"
+        "--board",
+        choices=["auto", *sorted(BOARDS)],
+        default="auto",
+        help="board profile for the defaults below; auto reads /proc/device-tree/model",
+    )
+    plat.add_argument(
+        "--thermal-path",
+        nargs="+",
+        default=None,
+        help="temperature file(s); the hottest is used (default: the board's CPU zones)",
+    )
+    plat.add_argument(
+        "--freq-path", default=None, help="current-clock file (default: the board's worker cluster)"
     )
     plat.add_argument("--log-interval", type=float, default=0.25, help="thermal log period (s)")
     plat.add_argument("--residency-threshold", type=float, default=45.0)
@@ -103,8 +129,9 @@ def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
     plat.add_argument(
         "--lifted-trip",
         type=float,
-        default=80.0,
-        help="passive trip point used for every other scheme (C)",
+        default=None,
+        help="passive trip points are raised to at least this for every other scheme (C; "
+        "default: the board's)",
     )
     plat.add_argument(
         "--no-affinity",
@@ -195,13 +222,39 @@ def print_summary(
     print("results:", out_dir)
 
 
+def resolve_board(args: argparse.Namespace) -> Board:
+    """Pick the board profile and fill the platform arguments left unset from it.
+
+    The resolved values are written back to ``args`` so summary.json records them.
+    """
+    name = detect_board() if args.board == "auto" else args.board
+    if name is None:
+        sys.exit(f"Could not detect the board; pass --board ({', '.join(sorted(BOARDS))}).")
+    board = BOARDS[name]
+    args.board = name
+    if args.cores is None:
+        args.cores = list(board.cores)
+    if args.thermal_path is None:
+        try:
+            args.thermal_path = find_thermal_zones(board.thermal_zone_types)
+        except RuntimeError as error:
+            sys.exit(str(error))
+    if args.freq_path is None:
+        args.freq_path = board.freq_path
+    if args.lifted_trip is None:
+        args.lifted_trip = board.lifted_trip_c
+    return board
+
+
 def main(argv: Optional[Sequence[str]] = None) -> None:
     args = parse_args(argv)
     if not args.no_affinity and not hasattr(os, "sched_setaffinity"):
         sys.exit(
-            "This system has no sched_setaffinity; run on the Jetson (or pass "
+            "This system has no sched_setaffinity; run on the board (or pass "
             "--no-affinity for a functional dry run)."
         )
+    board = resolve_board(args)
+    print(f"Board: {board.name}, cores {args.cores}, temperature from {args.thermal_path}")
     if len(args.cores) < 2:
         sys.exit("need at least two cores")
     scheme_cls = SCHEMES[args.scheme]
@@ -209,10 +262,10 @@ def main(argv: Optional[Sequence[str]] = None) -> None:
     model_args: ModelArgs = (weights, args.channel, args.prop_dist_cm, args.pixel_pitch_um)
 
     # ---- platform -------------------------------------------------------------
-    platform = JetsonPlatform(args.thermal_path, args.freq_path, use_affinity=not args.no_affinity)
+    platform = SysfsPlatform(args.thermal_path, args.freq_path, use_affinity=not args.no_affinity)
     if args.prepare_platform:
         prepare_platform(
-            args.thermal_path, scheme_cls.clock_locked, args.dvfs_limit, args.lifted_trip
+            board, args.thermal_path, scheme_cls.clock_locked, args.dvfs_limit, args.lifted_trip
         )
     platform_info = describe_platform(platform)
     print("Platform:", platform_info)

@@ -4,8 +4,8 @@ import os
 import traceback
 from typing import TYPE_CHECKING, Any, Iterable, Optional, Sequence, Tuple
 
+from .board import CLOCK
 from .dprc import ModelArgs, edge_reconstruct, load_dprc, save_png
-from .jetson import CLOCK
 
 if TYPE_CHECKING:
     from multiprocessing.queues import Queue

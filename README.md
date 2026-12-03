@@ -1,11 +1,12 @@
 # thermal-aware scheduling for DPRC hologram reconstruction
 
 Experiment code for running the DPRC edge-reconstruction workload on a 4-core
-Jetson under different scheduling schemes, and measuring temperature and
-deadline misses.
+Jetson Nano or an Odroid XU4 under different scheduling schemes, and measuring
+temperature and deadline misses. The board is auto-detected; for setting up
+and calibrating the XU4 see [ODROID-XU4.md](ODROID-XU4.md).
 
 A "server" step encodes each input image into a compressed hologram bitstream.
-Worker processes on the Jetson ("edge") then decode and reconstruct holograms
+Worker processes on the board ("edge") then decode and reconstruct holograms
 one after another while the chosen scheme decides which cores they may use.
 
 ## Layout
@@ -15,7 +16,7 @@ thermal_management/
 ├── run_holography.py          entry point (same as `python -m holosched`)
 ├── holosched/
 │   ├── cli.py                 argument parsing and the experiment run loop
-│   ├── jetson.py              sensors, core affinity, governor / trip-point setup, start window
+│   ├── board.py               board profiles, sensors, core affinity, governor / trip points
 │   ├── dprc.py                DPRC model loading, server encode, edge reconstruct
 │   ├── worker.py              edge worker process
 │   ├── metrics.py             deadline and thermal metrics
@@ -27,7 +28,7 @@ thermal_management/
 │       ├── trajectory.py      shared adaptive scheduler loop (Algorithm 1)
 │       ├── threshold_dwell.py
 │       └── predictive_headroom.py
-├── tests/                     unit tests (no Jetson, torch or DPRC needed)
+├── tests/                     unit tests (no board, torch or DPRC needed)
 ├── data/input.png             default input image
 ├── DPRC/                      vendored DPRC code and its modified CompressAI (see below)
 ├── setup.cfg, setup.py        package metadata (setup.cfg, so Python 3.6 setuptools can read it)
@@ -86,7 +87,8 @@ without `sched_setaffinity`; it is not a valid measurement.
 
 ## Definitions
 
-**Core / worker** — The Jetson has 4 CPU cores. A worker is a process that
+**Core / worker** — The schemes use 4 CPU cores (all of the Jetson Nano's; the
+Cortex-A15 cluster, cores 4-7, on the XU4). A worker is a process that
 reconstructs holograms one after another.
 
 **m** — Number of cores in use (4 when spread, 1 when consolidated).

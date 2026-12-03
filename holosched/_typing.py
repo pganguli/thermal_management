@@ -17,7 +17,7 @@ if TYPE_CHECKING:
     from typing_extensions import Protocol
 
     class Platform(Protocol):
-        """What the schedulers need from the hardware (JetsonPlatform, or a test fake)."""
+        """What the schedulers need from the hardware (SysfsPlatform, or a test fake)."""
 
         def read_temp_c(self) -> float: ...
 
