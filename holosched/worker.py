@@ -1,6 +1,7 @@
 """Edge worker process: reconstructs holograms one after another."""
 
 import os
+import sys
 import traceback
 from typing import TYPE_CHECKING, Any, Iterable, Optional, Sequence, Tuple
 
@@ -63,3 +64,20 @@ def edge_worker(
     except Exception:
         ready_q.put(("error", worker_id, traceback.format_exc()))
         raise
+    exit_without_finalizing(ready_q, result_q)
+
+
+def exit_without_finalizing(*queues: "Queue[Message]") -> None:
+    """Flush ``queues`` and end the process, skipping interpreter shutdown.
+
+    With torch 1.7.1 on Python 3.9 (Debian bullseye, as on the Odroid XU4), a process
+    that has built DPRC's entropy-coding tables segfaults while the interpreter shuts
+    down, after its work is done. The parent would count that as a failed worker.
+    Each queue's feeder thread is joined first so no queued result is lost.
+    """
+    for queue in queues:
+        queue.close()
+        queue.join_thread()
+    sys.stdout.flush()
+    sys.stderr.flush()
+    os._exit(0)
