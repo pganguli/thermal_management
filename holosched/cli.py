@@ -12,6 +12,7 @@ Outputs go to ``<out-dir>/<scheme>_<timestamp>/``:
     summary.json       headline metrics and the arguments used
     recon/             first phase map and reconstruction per worker (--save-recon)
 """
+
 import argparse
 import csv
 import datetime
@@ -22,19 +23,28 @@ import os
 import sys
 import threading
 import time
+from typing import Any, Dict, List, Mapping, Optional, Sequence
 
 from . import paths
-from .dprc import load_dprc, load_target_amplitude, server_encode
-from .jetson import (CLOCK, JetsonPlatform, describe_platform, prepare_platform,
-                     wait_for_start_window)
-from .metrics import compute_deadline_metrics, compute_thermal_metrics
+from ._typing import Row
+from .dprc import ModelArgs, load_dprc, load_target_amplitude, server_encode
+from .jetson import (
+    CLOCK,
+    JetsonPlatform,
+    describe_platform,
+    prepare_platform,
+    wait_for_start_window,
+)
+from .metrics import Metrics, compute_deadline_metrics, compute_thermal_metrics
 from .schemes import SCHEMES
 from .worker import edge_worker
 
 IMAGE_EXTENSIONS = (".png", ".jpg", ".jpeg", ".bmp")
 
 
-def write_csv(path, rows, fields=None):
+def write_csv(
+    path: str, rows: Sequence[Mapping[str, Any]], fields: Optional[List[str]] = None
+) -> None:
     """Write dict rows to CSV; columns default to every key seen, in first-seen order."""
     if fields is None:
         fields = []
@@ -49,10 +59,11 @@ def write_csv(path, rows, fields=None):
             writer.writerow(row)
 
 
-def parse_args(argv=None):
+def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
     p = argparse.ArgumentParser(
         description="Run the DPRC edge-reconstruction workload under one scheduling scheme.",
-        formatter_class=argparse.ArgumentDefaultsHelpFormatter)
+        formatter_class=argparse.ArgumentDefaultsHelpFormatter,
+    )
 
     run = p.add_argument_group("run")
     run.add_argument("--scheme", required=True, choices=sorted(SCHEMES))
@@ -60,33 +71,56 @@ def parse_args(argv=None):
     run.add_argument("--deadline", type=float, default=1.0, help="job deadline D in seconds")
     run.add_argument("--cores", type=int, nargs="+", default=[0, 1, 2, 3])
     run.add_argument("--out-dir", default=paths.DEFAULT_OUT_DIR)
-    run.add_argument("--save-recon", action="store_true",
-                     help="save each worker's first phase map and reconstruction")
+    run.add_argument(
+        "--save-recon",
+        action="store_true",
+        help="save each worker's first phase map and reconstruction",
+    )
 
     plat = p.add_argument_group("platform")
     plat.add_argument("--thermal-path", default="/sys/class/thermal/thermal_zone1/temp")
-    plat.add_argument("--freq-path", default="/sys/devices/system/cpu/cpu0/cpufreq/scaling_cur_freq")
+    plat.add_argument(
+        "--freq-path", default="/sys/devices/system/cpu/cpu0/cpufreq/scaling_cur_freq"
+    )
     plat.add_argument("--log-interval", type=float, default=0.25, help="thermal log period (s)")
     plat.add_argument("--residency-threshold", type=float, default=45.0)
     plat.add_argument("--start-temp", type=float, default=39.0)
     plat.add_argument("--start-tol", type=float, default=1.0)
     plat.add_argument("--start-timeout", type=float, default=1800.0)
     plat.add_argument("--skip-start-window", action="store_true")
-    plat.add_argument("--prepare-platform", action="store_true",
-                      help="set governor, clock and CPU trip points for the chosen scheme (sudo)")
-    plat.add_argument("--dvfs-limit", type=float, default=45.0,
-                      help="passive trip point used for the dvfs scheme (C)")
-    plat.add_argument("--lifted-trip", type=float, default=80.0,
-                      help="passive trip point used for every other scheme (C)")
-    plat.add_argument("--no-affinity", action="store_true",
-                      help="desk testing on systems without sched_setaffinity; not a valid measurement")
+    plat.add_argument(
+        "--prepare-platform",
+        action="store_true",
+        help="set governor, clock and CPU trip points for the chosen scheme (sudo)",
+    )
+    plat.add_argument(
+        "--dvfs-limit",
+        type=float,
+        default=45.0,
+        help="passive trip point used for the dvfs scheme (C)",
+    )
+    plat.add_argument(
+        "--lifted-trip",
+        type=float,
+        default=80.0,
+        help="passive trip point used for every other scheme (C)",
+    )
+    plat.add_argument(
+        "--no-affinity",
+        action="store_true",
+        help="desk testing on systems without sched_setaffinity; not a valid measurement",
+    )
 
     model = p.add_argument_group("model")
     model.add_argument("--channel", choices=["r", "g", "b"], default="r")
-    model.add_argument("--weights", default=None,
-                       help="default: DPRC/pretrain_networks/model_<channel>.pth")
-    model.add_argument("--images", default=paths.DEFAULT_IMAGES,
-                       help="an image file, or a folder whose images are used in turn")
+    model.add_argument(
+        "--weights", default=None, help="default: DPRC/pretrain_networks/model_<channel>.pth"
+    )
+    model.add_argument(
+        "--images",
+        default=paths.DEFAULT_IMAGES,
+        help="an image file, or a folder whose images are used in turn",
+    )
     model.add_argument("--height", type=int, default=144)
     model.add_argument("--width", type=int, default=256)
     model.add_argument("--prop-dist-cm", type=float, default=20.0)
@@ -100,71 +134,102 @@ def parse_args(argv=None):
     return p.parse_args(argv)
 
 
-def find_images(images):
+def find_images(images: str) -> List[str]:
     if os.path.isfile(images):
         return [images]
-    return sorted(p for p in glob.glob(os.path.join(images, "*"))
-                  if p.lower().endswith(IMAGE_EXTENSIONS))
+    return sorted(
+        p for p in glob.glob(os.path.join(images, "*")) if p.lower().endswith(IMAGE_EXTENSIONS)
+    )
 
 
-def encode_images(image_paths, model_args, args, weights):
+def encode_images(
+    image_paths: Sequence[str], model_args: ModelArgs, args: argparse.Namespace, weights: str
+) -> List[Any]:
     """Server side: encode every image to a compressed bitstream."""
-    print("Server: encoding %d image(s) at %dx%d with %s" % (
-        len(image_paths), args.width, args.height, os.path.relpath(weights, paths.REPO_ROOT)))
+    weights_rel = os.path.relpath(weights, paths.REPO_ROOT)
+    print(
+        f"Server: encoding {len(image_paths)} image(s) at {args.width}x{args.height}"
+        f" with {weights_rel}"
+    )
     net, _, report = load_dprc(*model_args)
     if report.missing_keys or report.unexpected_keys:
-        print("WARNING: weights missing=%d unexpected=%d" % (
-            len(report.missing_keys), len(report.unexpected_keys)))
-    bitstreams = []
+        print(
+            f"WARNING: weights missing={len(report.missing_keys)}"
+            f" unexpected={len(report.unexpected_keys)}"
+        )
+    bitstreams: List[Any] = []
     for path in image_paths:
         amp = load_target_amplitude(path, args.channel, args.height, args.width)
         bitstreams.append(server_encode(net, amp))
-        print("  %s: %.0f bits" % (os.path.basename(path), bitstreams[-1].total_bits))
+        print(f"  {os.path.basename(path)}: {bitstreams[-1].total_bits:.0f} bits")
     del net
     return bitstreams
 
 
-def print_summary(args, summary, jobs, epochs, thermal, deadline, out_dir):
-    print("\n=== %s ===" % args.scheme)
-    print("jobs %d/%d   t_tot %.2f s   epochs %d" % (len(jobs), args.jobs, summary["t_tot_s"], epochs))
+def print_summary(
+    args: argparse.Namespace,
+    summary: Mapping[str, Any],
+    jobs: Sequence[Row],
+    epochs: int,
+    thermal: Metrics,
+    deadline: Mapping[str, Metrics],
+    out_dir: str,
+) -> None:
+    print(f"\n=== {args.scheme} ===")
+    t_tot = summary["t_tot_s"]
+    print(f"jobs {len(jobs)}/{args.jobs}   t_tot {t_tot:.2f} s   epochs {epochs}")
     if thermal["peak_c"] is not None:
-        print("peak %.1f C   avg %.1f C   time >= %.0f C: %.1f%%" % (
-            thermal["peak_c"], thermal["avg_c"], args.residency_threshold,
-            thermal["residency_pct"] or 0.0))
+        peak, avg = thermal["peak_c"], thermal["avg_c"]
+        residency = thermal["residency_pct"] or 0.0
+        print(
+            f"peak {peak:.1f} C   avg {avg:.1f} C"
+            f"   time >= {args.residency_threshold:.0f} C: {residency:.1f}%"
+        )
     for name, m in sorted(deadline.items()):
-        print("deadline D=%.2fs [%s]: success %.1f%%  N_drop %d  N_event %d  S_mean %.2f  S_max %d" % (
-            args.deadline, name, m["success_pct"], m["N_drop"], m["N_event"], m["S_mean"], m["S_max"]))
+        print(
+            f"deadline D={args.deadline:.2f}s [{name}]: success {m['success_pct']:.1f}%"
+            f"  N_drop {m['N_drop']}  N_event {m['N_event']}"
+            f"  S_mean {m['S_mean']:.2f}  S_max {m['S_max']}"
+        )
     print("results:", out_dir)
 
 
-def main(argv=None):
+def main(argv: Optional[Sequence[str]] = None) -> None:
     args = parse_args(argv)
     if not args.no_affinity and not hasattr(os, "sched_setaffinity"):
-        sys.exit("This system has no sched_setaffinity; run on the Jetson (or pass "
-                 "--no-affinity for a functional dry run).")
+        sys.exit(
+            "This system has no sched_setaffinity; run on the Jetson (or pass "
+            "--no-affinity for a functional dry run)."
+        )
     if len(args.cores) < 2:
         sys.exit("need at least two cores")
     scheme_cls = SCHEMES[args.scheme]
     weights = args.weights or paths.default_weights(args.channel)
-    model_args = (weights, args.channel, args.prop_dist_cm, args.pixel_pitch_um)
+    model_args: ModelArgs = (weights, args.channel, args.prop_dist_cm, args.pixel_pitch_um)
 
     # ---- platform -------------------------------------------------------------
     platform = JetsonPlatform(args.thermal_path, args.freq_path, use_affinity=not args.no_affinity)
     if args.prepare_platform:
-        prepare_platform(args.thermal_path, scheme_cls.clock_locked, args.dvfs_limit, args.lifted_trip)
+        prepare_platform(
+            args.thermal_path, scheme_cls.clock_locked, args.dvfs_limit, args.lifted_trip
+        )
     platform_info = describe_platform(platform)
     print("Platform:", platform_info)
     governor = platform_info.get("governor")
     if governor is not None and scheme_cls.clock_locked and governor != "performance":
-        print("WARNING: governor is %r but %s expects a locked clock (use --prepare-platform)."
-              % (governor, args.scheme))
+        print(
+            f"WARNING: governor is {governor!r} but {args.scheme} expects a locked clock"
+            " (use --prepare-platform)."
+        )
     if governor is not None and not scheme_cls.clock_locked and governor == "performance":
-        print("WARNING: governor is 'performance' but dvfs expects the stock governor "
-              "(use --prepare-platform).")
+        print(
+            "WARNING: governor is 'performance' but dvfs expects the stock governor "
+            "(use --prepare-platform)."
+        )
 
     # ---- output folder --------------------------------------------------------
     stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
-    out_dir = os.path.join(args.out_dir, "%s_%s" % (args.scheme, stamp))
+    out_dir = os.path.join(args.out_dir, f"{args.scheme}_{stamp}")
     os.makedirs(out_dir)
     recon_dir = os.path.join(out_dir, "recon") if args.save_recon else None
     if recon_dir:
@@ -172,10 +237,11 @@ def main(argv=None):
 
     # ---- server: encode -------------------------------------------------------
     import torch
+
     torch.set_num_threads(1)
     image_paths = find_images(args.images)
     if not image_paths:
-        sys.exit("no images found in %s" % args.images)
+        sys.exit(f"no images found in {args.images}")
     bitstreams = encode_images(image_paths, model_args, args, weights)
 
     # ---- edge: start workers --------------------------------------------------
@@ -183,37 +249,51 @@ def main(argv=None):
     ready_q, result_q, go_event = ctx.Queue(), ctx.Queue(), ctx.Event()
     layout = scheme_cls.worker_cores(args.cores)
     n_workers = len(layout)
-    workers = []
+    workers: List[Any] = []
     for w, allowed_cores in enumerate(layout):
         job_ids = list(range(w, args.jobs, n_workers))
-        proc = ctx.Process(target=edge_worker, args=(
-            w, allowed_cores, job_ids, bitstreams, model_args, not args.no_affinity,
-            ready_q, go_event, result_q, recon_dir))
+        proc = ctx.Process(
+            target=edge_worker,
+            args=(
+                w,
+                allowed_cores,
+                job_ids,
+                bitstreams,
+                model_args,
+                not args.no_affinity,
+                ready_q,
+                go_event,
+                result_q,
+                recon_dir,
+            ),
+        )
         proc.start()
         workers.append(proc)
 
-    pids = {}
+    pids: Dict[int, int] = {}
     while len(pids) < n_workers:
         msg = ready_q.get(timeout=600)
         if msg[0] == "error":
             for proc in workers:
                 proc.terminate()
-            sys.exit("worker %d failed during setup:\n%s" % (msg[1], msg[2]))
+            sys.exit(f"worker {msg[1]} failed during setup:\n{msg[2]}")
         pids[msg[1]] = msg[2]
     worker_pids = [pids[w] for w in range(n_workers)]
-    print("Edge: %d worker(s) ready, allowed cores %s" % (n_workers, layout))
+    print(f"Edge: {n_workers} worker(s) ready, allowed cores {layout}")
 
-    start_temp = None
+    start_temp: Optional[float] = None
     if not args.skip_start_window:
-        start_temp = wait_for_start_window(platform, args.start_temp, args.start_tol,
-                                           args.cores[0], args.start_timeout)
+        start_temp = wait_for_start_window(
+            platform, args.start_temp, args.start_tol, args.cores[0], args.start_timeout
+        )
 
     # ---- run ------------------------------------------------------------------
-    jobs, thermal_rows = [], []
+    jobs: List[Row] = []
+    thermal_rows: List[Row] = []
     stop = threading.Event()
-    scheduler_box = {}
+    scheduler_box: Dict[str, Any] = {}
 
-    def collect():
+    def collect() -> None:
         while not (stop.is_set() and result_q.empty()):
             try:
                 msg = result_q.get(timeout=0.2)
@@ -221,21 +301,33 @@ def main(argv=None):
                 continue
             if msg[0] == "job":
                 _, w, job_id, image_index, t_start, t_end, cores_now = msg
-                jobs.append({"worker": w, "job_id": job_id, "image": image_index,
-                             "t_start": t_start, "t_end": t_end,
-                             "affinity_cores_at_end": cores_now})
+                jobs.append(
+                    {
+                        "worker": w,
+                        "job_id": job_id,
+                        "image": image_index,
+                        "t_start": t_start,
+                        "t_end": t_end,
+                        "affinity_cores_at_end": cores_now,
+                    }
+                )
 
-    def log_thermal(t0):
+    def log_thermal(t0: float) -> None:
         next_t = CLOCK()
         while not stop.is_set():
             sched = scheduler_box.get("s")
-            thermal_rows.append({"t_s": CLOCK() - t0, "temp_c": platform.read_temp_c(),
-                                 "freq_mhz": platform.read_freq_mhz(),
-                                 "m": sched.m if sched is not None else None})
+            thermal_rows.append(
+                {
+                    "t_s": CLOCK() - t0,
+                    "temp_c": platform.read_temp_c(),
+                    "freq_mhz": platform.read_freq_mhz(),
+                    "m": sched.m if sched is not None else None,
+                }
+            )
             next_t += args.log_interval
             stop.wait(max(0.0, next_t - CLOCK()))
 
-    def jobs_remain():
+    def jobs_remain() -> bool:
         if len(jobs) >= args.jobs:
             return False
         if not any(proc.is_alive() for proc in workers):
@@ -243,10 +335,18 @@ def main(argv=None):
             return False
         return True
 
-    overrides = {k: v for k, v in (("epoch_s", args.epoch_s), ("epsilon", args.epsilon),
-                                   ("period_s", args.period_s)) if v is not None}
-    scheduler = scheme_cls(platform, worker_pids, args.cores, jobs_remain,
-                           seed=args.seed, clock=CLOCK, **overrides)
+    overrides = {
+        k: v
+        for k, v in (
+            ("epoch_s", args.epoch_s),
+            ("epsilon", args.epsilon),
+            ("period_s", args.period_s),
+        )
+        if v is not None
+    }
+    scheduler = scheme_cls(
+        platform, worker_pids, args.cores, jobs_remain, seed=args.seed, clock=CLOCK, **overrides
+    )
     scheduler_box["s"] = scheduler
 
     collector = threading.Thread(target=collect)
@@ -265,11 +365,11 @@ def main(argv=None):
     collector.join()
     failed = [w for w, proc in enumerate(workers) if proc.exitcode not in (0, None)]
     if failed or len(jobs) < args.jobs:
-        print("ERROR: %d/%d jobs completed; failed workers: %s" % (len(jobs), args.jobs, failed))
+        print(f"ERROR: {len(jobs)}/{args.jobs} jobs completed; failed workers: {failed}")
         while not ready_q.empty():
             msg = ready_q.get()
             if msg[0] == "error":
-                print("worker %d:\n%s" % (msg[1], msg[2]))
+                print(f"worker {msg[1]}:\n{msg[2]}")
 
     # ---- metrics and output ---------------------------------------------------
     t_last = max(j["t_end"] for j in jobs) if jobs else t0
@@ -296,7 +396,9 @@ def main(argv=None):
         job["duration_s"] = job["t_end"] - job["t_start"]
     jobs.sort(key=lambda j: j["t_end"])
     write_csv(os.path.join(out_dir, "jobs.csv"), jobs)
-    write_csv(os.path.join(out_dir, "thermal.csv"), thermal_rows, ["t_s", "temp_c", "freq_mhz", "m"])
+    write_csv(
+        os.path.join(out_dir, "thermal.csv"), thermal_rows, ["t_s", "temp_c", "freq_mhz", "m"]
+    )
     write_csv(os.path.join(out_dir, "control_ticks.csv"), scheduler.ticks)
     with open(os.path.join(out_dir, "epochs.json"), "w") as handle:
         json.dump(scheduler.epochs, handle, indent=2)

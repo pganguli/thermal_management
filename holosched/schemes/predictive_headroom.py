@@ -11,9 +11,16 @@ Arm = (theta_trip, L, d_s, d_c):
   d_s         minimum time (s) to stay consolidated on one core
   d_c         minimum time (s) to stay spread on four cores
 """
-import collections
 
+import collections
+from typing import TYPE_CHECKING, Any, Deque, Dict, Sequence, Tuple
+
+from .._typing import JobsRemain
+from .bandit import Arm
 from .trajectory import ThermalTrajectoryScheduler
+
+if TYPE_CHECKING:
+    from .._typing import Platform
 
 # Centre of the arm search; edit to taste.
 DEFAULT_ANCHOR = (44.8, 4.0, 3.0, 15.0)
@@ -34,22 +41,33 @@ class PredictiveHeadroom(ThermalTrajectoryScheduler):
     name = "predictive_headroom"
     param_names = ("theta_trip", "L", "d_s", "d_c")
 
-    def __init__(self, platform, worker_pids, cores, jobs_remain, anchor=DEFAULT_ANCHOR,
-                 half_width=DEFAULT_HALF_WIDTH, bounds=DEFAULT_BOUNDS,
-                 theta_lo=DEFAULT_THETA_LO, window_samples=DEFAULT_WINDOW_SAMPLES, **kwargs):
+    def __init__(
+        self,
+        platform: "Platform",
+        worker_pids: Sequence[int],
+        cores: Sequence[int],
+        jobs_remain: JobsRemain,
+        anchor: Sequence[float] = DEFAULT_ANCHOR,
+        half_width: Sequence[float] = DEFAULT_HALF_WIDTH,
+        bounds: Sequence[Tuple[float, float]] = DEFAULT_BOUNDS,
+        theta_lo: float = DEFAULT_THETA_LO,
+        window_samples: int = DEFAULT_WINDOW_SAMPLES,
+        **kwargs: Any,
+    ) -> None:
         if int(window_samples) < 2:
             raise ValueError("the slope needs a window of at least two samples")
         self.fixed_theta_lo = float(theta_lo)
-        self.window = collections.deque(maxlen=int(window_samples))
+        self.window: Deque[Tuple[float, float]] = collections.deque(maxlen=int(window_samples))
         self.sigma_hat = 0.0  # estimated slope, C/s
-        super(PredictiveHeadroom, self).__init__(
-            platform, worker_pids, cores, jobs_remain, anchor, half_width, bounds, **kwargs)
+        super().__init__(
+            platform, worker_pids, cores, jobs_remain, anchor, half_width, bounds, **kwargs
+        )
 
-    def check_arm(self, arm):
+    def check_arm(self, arm: Arm) -> None:
         if not self.fixed_theta_lo < arm[0]:
-            raise ValueError("arm %r has theta_trip <= theta_lo=%.2f" % (arm, self.fixed_theta_lo))
+            raise ValueError(f"arm {arm!r} has theta_trip <= theta_lo={self.fixed_theta_lo:.2f}")
 
-    def observe(self, theta, now):
+    def observe(self, theta: float, now: float) -> Dict[str, float]:
         """Add this reading to the window and update the slope estimate (C/s)."""
         self.window.append((now, theta))
         (t_1, theta_1), (t_w, theta_w) = self.window[0], self.window[-1]
@@ -59,12 +77,12 @@ class PredictiveHeadroom(ThermalTrajectoryScheduler):
             self.sigma_hat = 0.0
         return {"sigma_hat": self.sigma_hat}
 
-    def predicted(self, theta, lookahead_s):
+    def predicted(self, theta: float, lookahead_s: float) -> float:
         return theta + self.sigma_hat * lookahead_s
 
-    def trip(self, theta, now, arm):
+    def trip(self, theta: float, now: float, arm: Arm) -> bool:
         theta_trip, lookahead_s = arm[0], arm[1]
         return self.predicted(theta, lookahead_s) >= theta_trip
 
-    def theta_lo(self, arm):
+    def theta_lo(self, arm: Arm) -> float:
         return self.fixed_theta_lo

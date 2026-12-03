@@ -9,6 +9,7 @@ This project expects to sit inside a larger checkout next to the DPRC code::
         thermal_management/         this project
             results/                default output folder
 """
+
 import os
 import sys
 
@@ -21,11 +22,11 @@ DEFAULT_IMAGES = os.path.join(REPO_ROOT, "ICCD_2026", "input.png")
 DEFAULT_OUT_DIR = os.path.join(PROJECT_DIR, "results")
 
 
-def default_weights(channel):
-    return os.path.join(DPRC_WEIGHTS_DIR, "model_%s.pth" % channel)
+def default_weights(channel: str) -> str:
+    return os.path.join(DPRC_WEIGHTS_DIR, f"model_{channel}.pth")
 
 
-def add_dprc_to_path():
+def add_dprc_to_path() -> None:
     """Make the DPRC modules (networks, reconstruction, utils) importable."""
     if DPRC_CODES not in sys.path:
         sys.path.append(DPRC_CODES)

@@ -5,6 +5,7 @@
 
 Same as ``python -m holosched``. See ``--help`` and README.md.
 """
+
 from holosched.cli import main
 
 if __name__ == "__main__":

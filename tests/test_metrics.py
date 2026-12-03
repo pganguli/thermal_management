@@ -1,5 +1,9 @@
-from holosched.metrics import (compute_deadline_metrics, compute_thermal_metrics,
-                               runs_of_misses, severity_metrics)
+from holosched.metrics import (
+    compute_deadline_metrics,
+    compute_thermal_metrics,
+    runs_of_misses,
+    severity_metrics,
+)
 
 
 def test_runs_of_misses():
@@ -10,8 +14,14 @@ def test_runs_of_misses():
 
 def test_severity_metrics():
     m = severity_metrics([True, True, False, True, False])
-    assert m == {"jobs": 5, "success_pct": 40.0, "N_drop": 3, "N_event": 2,
-                 "S_mean": 1.5, "S_max": 2}
+    assert m == {
+        "jobs": 5,
+        "success_pct": 40.0,
+        "N_drop": 3,
+        "N_event": 2,
+        "S_mean": 1.5,
+        "S_max": 2,
+    }
     assert severity_metrics([])["success_pct"] is None
     assert severity_metrics([False])["S_mean"] == 0.0
 
@@ -29,10 +39,14 @@ def test_deadline_metrics_periodic_and_latency():
 
 
 def test_thermal_metrics():
-    rows = [{"t_s": 0.0, "temp_c": 44.0}, {"t_s": 1.0, "temp_c": 46.0},
-            {"t_s": 2.0, "temp_c": 44.0}, {"t_s": 3.0, "temp_c": 50.0}]
+    rows = [
+        {"t_s": 0.0, "temp_c": 44.0},
+        {"t_s": 1.0, "temp_c": 46.0},
+        {"t_s": 2.0, "temp_c": 44.0},
+        {"t_s": 3.0, "temp_c": 50.0},
+    ]
     m = compute_thermal_metrics(rows, t_stop=2.0, threshold_c=45.0)
-    assert m["samples"] == 3            # row at t=3 is after t_stop
+    assert m["samples"] == 3  # row at t=3 is after t_stop
     assert m["peak_c"] == 46.0
-    assert m["residency_pct"] == 50.0   # 1 s of 2 s spent at >= 45 C
+    assert m["residency_pct"] == 50.0  # 1 s of 2 s spent at >= 45 C
     assert compute_thermal_metrics([], 1.0, 45.0)["peak_c"] is None

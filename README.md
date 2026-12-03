@@ -20,13 +20,16 @@ thermal_management/
 │   ├── worker.py              edge worker process
 │   ├── metrics.py             deadline and thermal metrics
 │   ├── paths.py               where DPRC, weights, images and results live
+│   ├── _typing.py             shared type aliases (and a type-checking-only Platform protocol)
 │   └── schemes/
 │       ├── static.py          concurrent, baseline, dvfs, sequential
 │       ├── bandit.py          arm generation and epsilon-greedy bandit
 │       ├── trajectory.py      shared adaptive scheduler loop (Algorithm 1)
 │       ├── threshold_dwell.py
 │       └── predictive_headroom.py
-└── tests/                     unit tests (no Jetson, torch or DPRC needed)
+├── tests/                     unit tests (no Jetson, torch or DPRC needed)
+├── setup.cfg, setup.py        package metadata (setup.cfg, so Python 3.6 setuptools can read it)
+└── pyproject.toml             build system, ruff and ty config
 ```
 
 ## Expected surrounding folders
@@ -46,7 +49,7 @@ Use `--weights`, `--images` and `--out-dir` to point elsewhere.
 ## Running
 
 ```bash
-pip install -r requirements.txt   # plus DPRC's own requirements
+pip install -e .                  # plus DPRC's own requirements; or: pip install -r requirements.txt
 
 # one scheme, configuring governor/clock/trip points for it (needs sudo)
 python run_holography.py --scheme threshold_dwell --prepare-platform
@@ -54,6 +57,8 @@ python run_holography.py --scheme threshold_dwell --prepare-platform
 python run_holography.py --scheme dvfs --prepare-platform --jobs 256 --deadline 1.0
 python run_holography.py --help
 ```
+
+After `pip install -e .` the same entry point is also available as `holosched`.
 
 Each run writes `results/<scheme>_<timestamp>/` with `jobs.csv`, `thermal.csv`,
 `control_ticks.csv`, `epochs.json` and `summary.json`.
@@ -102,5 +107,17 @@ The arm centres, half-widths and bounds are at the top of
 ## Tests
 
 ```bash
+pip install -e ".[test]"
 python -m pytest
 ```
+
+Lint, format and type-check (config in `pyproject.toml`; ty needs an environment
+with the dependencies installed):
+
+```bash
+ruff check . && ruff format --check .
+ty check
+```
+
+The Jetson runs Python 3.6, so keep the code 3.6-compatible (`typing.List`/`Optional`
+annotations, no dataclasses); `vermin --eval-annotations -t=3.6- holosched` checks this.

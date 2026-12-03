@@ -6,7 +6,15 @@ Arm = (theta_hi, theta_lo, d_s, d_c):
   d_s       minimum time (s) to stay consolidated on one core
   d_c       minimum time (s) to stay spread on four cores
 """
+
+from typing import TYPE_CHECKING, Any, Sequence, Tuple
+
+from .._typing import JobsRemain
+from .bandit import Arm
 from .trajectory import ThermalTrajectoryScheduler
+
+if TYPE_CHECKING:
+    from .._typing import Platform
 
 # Centre of the arm search; edit to taste.
 DEFAULT_ANCHOR = (44.5, 42.0, 4.0, 10.0)
@@ -26,18 +34,28 @@ class ThresholdDwell(ThermalTrajectoryScheduler):
     name = "threshold_dwell"
     param_names = ("theta_hi", "theta_lo", "d_s", "d_c")
 
-    def __init__(self, platform, worker_pids, cores, jobs_remain, anchor=DEFAULT_ANCHOR,
-                 half_width=DEFAULT_HALF_WIDTH, bounds=DEFAULT_BOUNDS, **kwargs):
-        super(ThresholdDwell, self).__init__(
-            platform, worker_pids, cores, jobs_remain, anchor, half_width, bounds, **kwargs)
+    def __init__(
+        self,
+        platform: "Platform",
+        worker_pids: Sequence[int],
+        cores: Sequence[int],
+        jobs_remain: JobsRemain,
+        anchor: Sequence[float] = DEFAULT_ANCHOR,
+        half_width: Sequence[float] = DEFAULT_HALF_WIDTH,
+        bounds: Sequence[Tuple[float, float]] = DEFAULT_BOUNDS,
+        **kwargs: Any,
+    ) -> None:
+        super().__init__(
+            platform, worker_pids, cores, jobs_remain, anchor, half_width, bounds, **kwargs
+        )
 
-    def check_arm(self, arm):
+    def check_arm(self, arm: Arm) -> None:
         theta_hi, theta_lo = arm[0], arm[1]
         if not theta_lo < theta_hi:
-            raise ValueError("arm %r has theta_lo >= theta_hi" % (arm,))
+            raise ValueError(f"arm {arm!r} has theta_lo >= theta_hi")
 
-    def trip(self, theta, now, arm):
+    def trip(self, theta: float, now: float, arm: Arm) -> bool:
         return theta >= arm[0]
 
-    def theta_lo(self, arm):
+    def theta_lo(self, arm: Arm) -> float:
         return arm[1]

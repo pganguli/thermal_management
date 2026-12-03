@@ -6,7 +6,7 @@ import pytest
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 
-class FakePlatform(object):
+class FakePlatform:
     """Simulated clock and CPU: temperature follows a scripted function of time and m."""
 
     def __init__(self, temp_fn=None, freq_mhz=1479.0):

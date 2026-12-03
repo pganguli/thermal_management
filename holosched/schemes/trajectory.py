@@ -16,25 +16,46 @@ Subclasses supply ``trip`` and ``theta_lo`` (and optionally ``observe`` and
 ``check_arm``). Arm layout is ``(trip_param, recover_param, d_s, d_c)``; only
 indices 2 and 3 (the dwells) are read here.
 """
+
+import contextlib
 import random
 import time
+from typing import TYPE_CHECKING, Any, Dict, Iterable, List, Optional, Sequence, Tuple
 
-from .bandit import EpsilonGreedy, make_arms
+from .._typing import Clock, JobsRemain, Log, Row, Sleep
+from .bandit import Arm, EpsilonGreedy, make_arms
+
+if TYPE_CHECKING:
+    from .._typing import Platform
 
 DEFAULT_EPSILON = 0.25
 DEFAULT_EPOCH_S = 15.0
 DEFAULT_PERIOD_S = 0.1
 
 
-class ThermalTrajectoryScheduler(object):
+class ThermalTrajectoryScheduler:
     name = "thermal_trajectory"
     param_names = ("theta_star", "lambda", "d_s", "d_c")
     clock_locked = True
 
-    def __init__(self, platform, worker_pids, cores, jobs_remain, anchor, half_width, bounds,
-                 epsilon=DEFAULT_EPSILON, epoch_s=DEFAULT_EPOCH_S, period_s=DEFAULT_PERIOD_S,
-                 consolidation_core=None, seed=None, clock=time.monotonic, sleep=time.sleep,
-                 log=print):
+    def __init__(
+        self,
+        platform: "Platform",
+        worker_pids: Sequence[int],
+        cores: Sequence[int],
+        jobs_remain: JobsRemain,
+        anchor: Sequence[float],
+        half_width: Sequence[float],
+        bounds: Sequence[Tuple[float, float]],
+        epsilon: float = DEFAULT_EPSILON,
+        epoch_s: float = DEFAULT_EPOCH_S,
+        period_s: float = DEFAULT_PERIOD_S,
+        consolidation_core: Optional[int] = None,
+        seed: Optional[int] = None,
+        clock: Clock = time.monotonic,
+        sleep: Sleep = time.sleep,
+        log: Log = print,
+    ) -> None:
         if len(worker_pids) != len(cores):
             raise ValueError("Algorithm 1 pins one worker per core")
         self.platform = platform
@@ -43,8 +64,9 @@ class ThermalTrajectoryScheduler(object):
         self.jobs_remain = jobs_remain
         self.epoch_s = float(epoch_s)
         self.period_s = float(period_s)
-        self.consolidation_core = (self.cores[0] if consolidation_core is None
-                                   else consolidation_core)
+        self.consolidation_core = (
+            self.cores[0] if consolidation_core is None else consolidation_core
+        )
         self.clock = clock
         self.sleep = sleep
         self.log = log
@@ -55,64 +77,61 @@ class ThermalTrajectoryScheduler(object):
 
         self.max_cores = len(self.cores)
         self.m = self.max_cores
-        self.epochs = []
-        self.ticks = []
+        self.epochs: List[Row] = []
+        self.ticks: List[Row] = []
 
     @staticmethod
-    def worker_cores(cores):
+    def worker_cores(cores: Sequence[int]) -> List[List[int]]:
         return [[core] for core in cores]
 
     # ---- hooks for subclasses -------------------------------------------------
 
-    def check_arm(self, arm):
+    def check_arm(self, arm: Arm) -> None:
         """Raise ValueError if ``arm`` is not a valid parameter set."""
 
-    def observe(self, theta, now):
+    def observe(self, theta: float, now: float) -> Dict[str, float]:
         """Called every tick before ``trip``; returned dict is added to the tick log."""
         return {}
 
-    def trip(self, theta, now, arm):
+    def trip(self, theta: float, now: float, arm: Arm) -> bool:
         """True when the workers should consolidate onto one core."""
         raise NotImplementedError
 
-    def theta_lo(self, arm):
+    def theta_lo(self, arm: Arm) -> float:
         """Temperature at or below which the workers spread back out."""
         raise NotImplementedError
 
     # ---- placement ------------------------------------------------------------
 
-    def _pin(self, pid, cores):
-        try:
+    def _pin(self, pid: int, cores: Iterable[int]) -> None:
+        with contextlib.suppress(OSError):
             self.platform.set_affinity(pid, set(cores))
-        except OSError:
-            pass
 
-    def _spread(self):
+    def _spread(self) -> None:
         """Each worker on its own core."""
         for pid, core in zip(self.worker_pids, self.cores):
             self._pin(pid, [core])
 
-    def _consolidate(self):
+    def _consolidate(self) -> None:
         """Every worker on the consolidation core."""
         for pid in self.worker_pids:
             self._pin(pid, [self.consolidation_core])
 
     # ---- main loop ------------------------------------------------------------
 
-    def run(self):
+    def run(self) -> None:
         run_start = self.clock()
         epoch_index = 0
         while self.jobs_remain():
             a, how = self.bandit.select()
             arm = self.arms[a]
-            samples = []
+            samples: List[float] = []
             self._spread()
             self.m = self.max_cores
             hold_until = float("-inf")
             epoch_start = self.clock()
-            self.log("[%s] epoch %d: arm %d (%s) %s" % (
-                self.name, epoch_index, a, how,
-                ", ".join("%s=%.2f" % kv for kv in zip(self.param_names, arm))))
+            params = ", ".join(f"{k}={v:.2f}" for k, v in zip(self.param_names, arm))
+            self.log(f"[{self.name}] epoch {epoch_index}: arm {a} ({how}) {params}")
 
             # One control tick every period_s for the rest of the epoch.
             next_tick = epoch_start
@@ -124,24 +143,31 @@ class ThermalTrajectoryScheduler(object):
                 extra = self.observe(theta, now)
 
                 action = ""
-                if (self.m == self.max_cores and now >= hold_until
-                        and self.trip(theta, now, arm)):
+                if self.m == self.max_cores and now >= hold_until and self.trip(theta, now, arm):
                     self._consolidate()
                     self.m = 1
                     hold_until = now + arm[2]  # d_s
                     action = "consolidate"
-                elif (self.m == 1 and now >= hold_until
-                        and theta <= self.theta_lo(arm)):
+                elif self.m == 1 and now >= hold_until and theta <= self.theta_lo(arm):
                     self._spread()
                     self.m = self.max_cores
                     hold_until = now + arm[3]  # d_c
                     action = "redistribute"
 
                 if action:
-                    self.log("[%s]   t=%.1fs theta=%.1fC -> %s (m=%d)" % (
-                        self.name, now - run_start, theta, action, self.m))
-                row = {"t_s": now - run_start, "epoch": epoch_index, "arm": a,
-                       "temp_c": theta, "freq_mhz": f, "m": self.m, "action": action}
+                    self.log(
+                        f"[{self.name}]   t={now - run_start:.1f}s theta={theta:.1f}C"
+                        f" -> {action} (m={self.m})"
+                    )
+                row: Row = {
+                    "t_s": now - run_start,
+                    "epoch": epoch_index,
+                    "arm": a,
+                    "temp_c": theta,
+                    "freq_mhz": f,
+                    "m": self.m,
+                    "action": action,
+                }
                 row.update(extra)
                 self.ticks.append(row)
 
@@ -154,24 +180,30 @@ class ThermalTrajectoryScheduler(object):
 
             if samples:
                 self.bandit.update(a, samples)
-            self.epochs.append({
-                "epoch": epoch_index, "arm": a, "selection": how,
-                "params": dict(zip(self.param_names, arm)),
-                "start_s": epoch_start - run_start,
-                "end_s": self.clock() - run_start,
-                "samples": len(samples),
-                "epoch_mean_fm": (sum(samples) / len(samples)) if samples else None,
-                "arm_running_mean_fm": self.bandit.mean(a),
-            })
+            self.epochs.append(
+                {
+                    "epoch": epoch_index,
+                    "arm": a,
+                    "selection": how,
+                    "params": dict(zip(self.param_names, arm)),
+                    "start_s": epoch_start - run_start,
+                    "end_s": self.clock() - run_start,
+                    "samples": len(samples),
+                    "epoch_mean_fm": (sum(samples) / len(samples)) if samples else None,
+                    "arm_running_mean_fm": self.bandit.mean(a),
+                }
+            )
             epoch_index += 1
 
         self._spread()
         self.m = self.max_cores
 
-    def best_arm(self):
+    def best_arm(self) -> Optional[Dict[str, Any]]:
         best = self.bandit.best()
         if best is None:
             return None
-        return {"arm": best,
-                "params": dict(zip(self.param_names, self.arms[best])),
-                "running_mean_fm": self.bandit.mean(best)}
+        return {
+            "arm": best,
+            "params": dict(zip(self.param_names, self.arms[best])),
+            "running_mean_fm": self.bandit.mean(best),
+        }

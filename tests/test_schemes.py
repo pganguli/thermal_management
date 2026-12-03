@@ -12,8 +12,16 @@ CORES = [0, 1, 2, 3]
 
 
 def run_scheme(cls, platform, duration_s=60.0, **kwargs):
-    s = cls(platform, PIDS, CORES, lambda: platform.t < duration_s,
-            clock=platform.clock, sleep=platform.sleep, log=lambda *a: None, **kwargs)
+    s = cls(
+        platform,
+        PIDS,
+        CORES,
+        lambda: platform.t < duration_s,
+        clock=platform.clock,
+        sleep=platform.sleep,
+        log=lambda *a: None,
+        **kwargs,
+    )
     s.run()
     return s
 
@@ -23,14 +31,17 @@ def test_registry_names_match_classes():
         assert cls.name == name
 
 
-@pytest.mark.parametrize("name,expected", [
-    ("concurrent", [[0], [1], [2], [3]]),
-    ("threshold_dwell", [[0], [1], [2], [3]]),
-    ("predictive_headroom", [[0], [1], [2], [3]]),
-    ("baseline", [CORES] * 4),
-    ("dvfs", [CORES] * 4),
-    ("sequential", [[0]]),
-])
+@pytest.mark.parametrize(
+    "name,expected",
+    [
+        ("concurrent", [[0], [1], [2], [3]]),
+        ("threshold_dwell", [[0], [1], [2], [3]]),
+        ("predictive_headroom", [[0], [1], [2], [3]]),
+        ("baseline", [CORES] * 4),
+        ("dvfs", [CORES] * 4),
+        ("sequential", [[0]]),
+    ],
+)
 def test_worker_layouts(name, expected):
     assert SCHEMES[name].worker_cores(CORES) == expected
 
@@ -92,7 +103,7 @@ def test_predictive_headroom_trips_on_slope(make_platform):
     s = run_scheme(PredictiveHeadroom, p, duration_s=10.0, seed=3, epsilon=0.0)
     first = next(r for r in s.ticks if r["action"] == "consolidate")
     arm = s.arms[first["arm"]]
-    assert first["temp_c"] < arm[0]                         # actual temp still below the trip
+    assert first["temp_c"] < arm[0]  # actual temp still below the trip
     assert first["temp_c"] + first["sigma_hat"] * arm[1] >= arm[0]
 
 

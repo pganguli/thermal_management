@@ -1,6 +1,7 @@
 """Scheduling schemes, keyed by the name used on the command line (``--scheme``)."""
+
 from .predictive_headroom import PredictiveHeadroom
-from .static import Baseline, Concurrent, OSDVFS, Sequential, StaticSchedule
+from .static import OSDVFS, Baseline, Concurrent, Sequential, StaticSchedule
 from .threshold_dwell import ThresholdDwell
 from .trajectory import ThermalTrajectoryScheduler
 
@@ -14,7 +15,13 @@ SCHEMES = {
 }
 
 __all__ = [
+    "OSDVFS",
     "SCHEMES",
-    "StaticSchedule", "Concurrent", "Baseline", "OSDVFS", "Sequential",
-    "ThermalTrajectoryScheduler", "ThresholdDwell", "PredictiveHeadroom",
+    "Baseline",
+    "Concurrent",
+    "PredictiveHeadroom",
+    "Sequential",
+    "StaticSchedule",
+    "ThermalTrajectoryScheduler",
+    "ThresholdDwell",
 ]

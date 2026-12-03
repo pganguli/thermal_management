@@ -3,17 +3,30 @@
 torch, numpy, PIL and the DPRC modules are imported inside the functions so the
 rest of the package (schedulers, metrics) can be imported and tested without them.
 """
+
 import contextlib
 import io
+from typing import TYPE_CHECKING, Any, Callable, Tuple
 
 from .paths import add_dprc_to_path
 
+if TYPE_CHECKING:
+    import torch
+
+    # DPRC is untyped: the network and its bitstreams are ``Any``.
+    Propagator = Callable[[torch.Tensor], torch.Tensor]
+
 add_dprc_to_path()
+
+# (weights_path, channel, prop_dist_cm, pixel_pitch_um): the arguments of load_dprc.
+ModelArgs = Tuple[str, str, float, float]
 
 WAVELENGTH_M = {"r": 638e-9, "g": 520e-9, "b": 450e-9}  # same as DPRC
 
 
-def load_dprc(weights_path, channel, prop_dist_cm, pixel_pitch_um):
+def load_dprc(
+    weights_path: str, channel: str, prop_dist_cm: float, pixel_pitch_um: float
+) -> Tuple[Any, "Propagator", Any]:
     """Build the DPRC network and load trained weights for one colour channel.
 
     Also builds the entropy decoder's lookup tables and the light-propagation
@@ -27,10 +40,12 @@ def load_dprc(weights_path, channel, prop_dist_cm, pixel_pitch_um):
     from reconstruction import holo_propagator
 
     cfg = types.SimpleNamespace(
-        compress=True, is_train=False,
+        compress=True,
+        is_train=False,
         prop_dist=prop_dist_cm * 1e-2,
         wavelength=WAVELENGTH_M[channel],
-        feature_size=(pixel_pitch_um * 1e-6, pixel_pitch_um * 1e-6))
+        feature_size=(pixel_pitch_um * 1e-6, pixel_pitch_um * 1e-6),
+    )
     with contextlib.redirect_stdout(io.StringIO()):
         net = get_network(cfg)
     try:
@@ -47,7 +62,7 @@ def load_dprc(weights_path, channel, prop_dist_cm, pixel_pitch_um):
     return net, propagator, report
 
 
-def load_target_amplitude(path, channel, height, width):
+def load_target_amplitude(path: str, channel: str, height: int, width: int) -> "torch.Tensor":
     """Load one colour channel of an image as a target amplitude tensor.
 
     The image is centre-cropped to ``width:height`` and resized (default
@@ -63,14 +78,16 @@ def load_target_amplitude(path, channel, height, width):
     w, h = band.size
     target_aspect = float(width) / height
     if float(w) / h > target_aspect:
-        new_w = int(round(h * target_aspect))
+        new_w = round(h * target_aspect)
         left = (w - new_w) // 2
         band = band.crop((left, 0, left + new_w, h))
     else:
-        new_h = int(round(w / target_aspect))
+        new_h = round(w / target_aspect)
         top = (h - new_h) // 2
         band = band.crop((0, top, w, top + new_h))
-    band = band.resize((width, height), Image.BICUBIC)
+    # Image.BICUBIC on old Pillow (the Jetson's); Image.Resampling.BICUBIC from Pillow 9.1.
+    resampling: Any = getattr(Image, "Resampling", Image)
+    band = band.resize((width, height), resampling.BICUBIC)
     im = np.asarray(band, dtype=np.float64) / 255.0
     low = im <= 0.04045
     im = np.where(low, 25.0 / 323.0 * im, ((200.0 * im + 11.0) / 211.0) ** (12.0 / 5.0))
@@ -78,7 +95,7 @@ def load_target_amplitude(path, channel, height, width):
     return torch.from_numpy(im).float().view(1, 1, height, width)
 
 
-def server_encode(net, target_amp):
+def server_encode(net: Any, target_amp: "torch.Tensor") -> Any:
     """Server side: compute the hologram and compress it to a small bitstream for the glasses."""
     import torch
     import utils.utils as dutils
@@ -87,16 +104,30 @@ def server_encode(net, target_amp):
         init_phase = net.initial_phase(target_amp)
         real, imag = dutils.polar_to_rect(target_amp, init_phase)
         target_complex = torch.stack((real, imag), -1)
-        H = net.prop(target_complex, net.feature_size, net.wavelength, net.distance,
-                     return_H=True, linear_conv=net.linear_conv)
-        slm_field = net.prop(target_complex, net.feature_size, net.wavelength, net.distance,
-                             precomped_H=H, linear_conv=net.linear_conv)
+        H = net.prop(
+            target_complex,
+            net.feature_size,
+            net.wavelength,
+            net.distance,
+            return_H=True,
+            linear_conv=net.linear_conv,
+        )
+        slm_field = net.prop(
+            target_complex,
+            net.feature_size,
+            net.wavelength,
+            net.distance,
+            precomped_H=H,
+            linear_conv=net.linear_conv,
+        )
         amp, ang = dutils.rect_to_polar(slm_field[..., 0], slm_field[..., 1])
         latent_map = net.final_phase_only.encode(torch.cat((amp, ang), -3))
         return net.hyper_prior.compress_forward(latent_map, spatial_shape=target_amp.size()[2:])
 
 
-def edge_reconstruct(net, propagator, bitstream):
+def edge_reconstruct(
+    net: Any, propagator: "Propagator", bitstream: Any
+) -> Tuple["torch.Tensor", "torch.Tensor"]:
     """Edge side (the measured job): decode the bitstream to a phase map, then simulate the light.
 
     Returns ``(phase, reconstruction)``.
@@ -111,7 +142,7 @@ def edge_reconstruct(net, propagator, bitstream):
     return phase, recon
 
 
-def save_png(tensor, path):
+def save_png(tensor: "torch.Tensor", path: str) -> None:
     """Save a tensor as an 8-bit greyscale PNG, min-max normalised."""
     import numpy as np
     from PIL import Image

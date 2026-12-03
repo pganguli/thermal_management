@@ -13,17 +13,35 @@ dvfs            4        Linux chooses the core; stock governor manages clock
 sequential      1        one worker on the first core; clock locked at max
 ==============  =======  ====================================================
 """
+
+import contextlib
 import time
+from typing import TYPE_CHECKING, Any, Dict, Iterable, List, Optional, Sequence
+
+from .._typing import Clock, JobsRemain, Log, Row, Sleep
+
+if TYPE_CHECKING:
+    from .._typing import Platform
 
 
-class StaticSchedule(object):
+class StaticSchedule:
     """Base class: one worker per core, strict affinity, no learning."""
 
     name = "static"
     clock_locked = True
 
-    def __init__(self, platform, worker_pids, cores, jobs_remain, period_s=0.1,
-                 clock=time.monotonic, sleep=time.sleep, log=print, **ignored):
+    def __init__(
+        self,
+        platform: "Platform",
+        worker_pids: Iterable[int],
+        cores: Iterable[int],
+        jobs_remain: JobsRemain,
+        period_s: float = 0.1,
+        clock: Clock = time.monotonic,
+        sleep: Sleep = time.sleep,
+        log: Log = print,
+        **ignored: Any,
+    ) -> None:
         self.platform = platform
         self.worker_pids = list(worker_pids)
         self.cores = list(cores)
@@ -33,35 +51,36 @@ class StaticSchedule(object):
         self.sleep = sleep
         self.log = log
         self.m = self.active_cores()
-        self.epochs = []
-        self.ticks = []
+        self.epochs: List[Row] = []
+        self.ticks: List[Row] = []
 
     @staticmethod
-    def worker_cores(cores):
+    def worker_cores(cores: Sequence[int]) -> List[List[int]]:
         """Allowed cores for each worker: one worker per core."""
         return [[core] for core in cores]
 
-    def active_cores(self):
+    def active_cores(self) -> int:
         return len(self.cores)
 
-    def place(self):
+    def place(self) -> None:
         """Apply the initial placement. The default leaves it to the worker setup."""
 
-    def run(self):
+    def run(self) -> None:
         self.place()
-        self.log("[%s] %d worker(s), m=%d, clock %s" % (
-            self.name, len(self.worker_pids), self.m,
-            "locked" if self.clock_locked else "managed by the governor"))
+        clock_mode = "locked" if self.clock_locked else "managed by the governor"
+        self.log(f"[{self.name}] {len(self.worker_pids)} worker(s), m={self.m}, clock {clock_mode}")
         run_start = self.clock()
         next_tick = run_start
         while self.jobs_remain():
             now = self.clock()
-            self.ticks.append({
-                "t_s": now - run_start,
-                "temp_c": self.platform.read_temp_c(),
-                "freq_mhz": self.platform.read_freq_mhz(),
-                "m": self.m,
-            })
+            self.ticks.append(
+                {
+                    "t_s": now - run_start,
+                    "temp_c": self.platform.read_temp_c(),
+                    "freq_mhz": self.platform.read_freq_mhz(),
+                    "m": self.m,
+                }
+            )
             next_tick += self.period_s
             delay = next_tick - self.clock()
             if delay > 0:
@@ -69,7 +88,7 @@ class StaticSchedule(object):
             else:
                 next_tick = self.clock()
 
-    def best_arm(self):
+    def best_arm(self) -> Optional[Dict[str, Any]]:
         return None
 
 
@@ -78,12 +97,10 @@ class Concurrent(StaticSchedule):
 
     name = "concurrent"
 
-    def place(self):
+    def place(self) -> None:
         for pid, core in zip(self.worker_pids, self.cores):
-            try:
+            with contextlib.suppress(OSError):
                 self.platform.set_affinity(pid, {core})
-            except OSError:
-                pass
 
 
 class Baseline(StaticSchedule):
@@ -93,7 +110,7 @@ class Baseline(StaticSchedule):
     clock_locked = True
 
     @staticmethod
-    def worker_cores(cores):
+    def worker_cores(cores: Sequence[int]) -> List[List[int]]:
         return [list(cores) for _ in cores]
 
 
@@ -104,7 +121,7 @@ class OSDVFS(StaticSchedule):
     clock_locked = False
 
     @staticmethod
-    def worker_cores(cores):
+    def worker_cores(cores: Sequence[int]) -> List[List[int]]:
         return [list(cores) for _ in cores]
 
 
@@ -115,8 +132,8 @@ class Sequential(StaticSchedule):
     clock_locked = True
 
     @staticmethod
-    def worker_cores(cores):
+    def worker_cores(cores: Sequence[int]) -> List[List[int]]:
         return [[cores[0]]]
 
-    def active_cores(self):
+    def active_cores(self) -> int:
         return 1

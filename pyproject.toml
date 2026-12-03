@@ -1,0 +1,45 @@
+# Package metadata is in setup.cfg (see the note there), with a setup.py shim
+# so `pip install -e .` also works on the Jetson's Python 3.6.
+#
+# The Jetson Nano (JetPack 4) runs Python 3.6. Ruff and ty cannot target
+# anything below 3.7, so they are set to 3.7 and the code avoids 3.7+ features
+# (no `from __future__ import annotations`, no dataclasses, no `list[int]` /
+# `X | None` annotations -- use `typing.List` / `typing.Optional`).
+
+[build-system]
+requires = ["setuptools>=40.8", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[tool.ruff]
+target-version = "py37"
+line-length = 100
+
+[tool.ruff.lint]
+select = [
+    "E", "W",  # pycodestyle
+    "F",       # pyflakes: unused imports/variables, undefined names
+    "I",       # isort
+    "UP",      # pyupgrade
+    "B",       # bugbear
+    "ANN",     # missing type annotations
+    "C4",      # comprehensions
+    "SIM",     # simplifications
+    "PIE",
+    "RUF",
+]
+ignore = [
+    "ANN401",  # Any is sometimes the honest type (e.g. torch modules from DPRC)
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["ANN"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["holosched"]
+
+[tool.ty.environment]
+python-version = "3.7"
+
+[tool.ty.analysis]
+# DPRC is imported at runtime from the sibling checkout (see holosched/paths.py).
+allowed-unresolved-imports = ["networks", "reconstruction", "utils.**"]

@@ -1,9 +1,14 @@
 """Deadline and thermal metrics computed from a run's job and temperature logs."""
 
+from typing import Any, Dict, List, Mapping, Optional, Sequence
 
-def runs_of_misses(miss_flags):
+Metrics = Dict[str, Optional[float]]
+
+
+def runs_of_misses(miss_flags: Sequence[bool]) -> List[int]:
     """Lengths of each run of consecutive ``True`` values (missed deadlines)."""
-    runs, current = [], 0
+    runs: List[int] = []
+    current = 0
     for missed in miss_flags:
         if missed:
             current += 1
@@ -15,7 +20,7 @@ def runs_of_misses(miss_flags):
     return runs
 
 
-def severity_metrics(miss_flags):
+def severity_metrics(miss_flags: Sequence[bool]) -> Metrics:
     """Success rate, total misses (N_drop), miss events (N_event), mean/max event length."""
     runs = runs_of_misses(miss_flags)
     n = len(miss_flags)
@@ -31,7 +36,9 @@ def severity_metrics(miss_flags):
     }
 
 
-def compute_deadline_metrics(jobs, t0, deadline_s):
+def compute_deadline_metrics(
+    jobs: Sequence[Mapping[str, Any]], t0: float, deadline_s: float
+) -> Dict[str, Metrics]:
     """Severity metrics under two deadline definitions, jobs ordered by finish time.
 
     periodic: the display wants a hologram every D seconds, so the k-th job to
@@ -44,7 +51,9 @@ def compute_deadline_metrics(jobs, t0, deadline_s):
     return {"periodic": severity_metrics(periodic), "latency": severity_metrics(latency)}
 
 
-def compute_thermal_metrics(rows, t_stop, threshold_c):
+def compute_thermal_metrics(
+    rows: Sequence[Mapping[str, Any]], t_stop: float, threshold_c: float
+) -> Metrics:
     """Peak and mean temperature, and % of time at or above ``threshold_c``, up to ``t_stop``."""
     rows = [r for r in rows if r["t_s"] <= t_stop + 1e-9]
     temps = [r["temp_c"] for r in rows]
