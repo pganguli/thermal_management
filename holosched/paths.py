@@ -4,7 +4,7 @@ Everything is relative to the repository root::
 
     DPRC/codes/                 DPRC model code (networks.py, reconstruction.py, utils/)
     DPRC/pretrain_networks/     model_r.pth, model_g.pth, model_b.pth (Git LFS)
-    data/input.png              default input image
+    data/input.jpg              default input image
     results/                    default output folder (not in git)
 """
 
@@ -15,7 +15,7 @@ REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 DPRC_CODES = os.path.join(REPO_ROOT, "DPRC", "codes")
 DPRC_WEIGHTS_DIR = os.path.join(REPO_ROOT, "DPRC", "pretrain_networks")
-DEFAULT_IMAGES = os.path.join(REPO_ROOT, "data", "input.png")
+DEFAULT_IMAGES = os.path.join(REPO_ROOT, "data", "input.jpg")
 DEFAULT_OUT_DIR = os.path.join(REPO_ROOT, "results")
 
 
