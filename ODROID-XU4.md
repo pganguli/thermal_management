@@ -47,23 +47,42 @@ SD card or eMMC. (zswap would not avoid that: it only compresses pages on their 
 to an ordinary swap device and writes the overflow there.)
 
 ```bash
+# 1. zram swap device
 sudo apt install -y zram-tools
 printf 'ALGO=lz4\nPERCENT=50\nPRIORITY=100\n' | sudo tee /etc/default/zramswap
 sudo systemctl restart zramswap
-swapon --show        # expect only /dev/zram0
+
+# 2. swap tuning for zram (kernels >= 5.8 accept swappiness up to 200; older ones only 100)
+if [ "$(printf '%s\n' 5.8 "$(uname -r)" | sort -V | head -1)" = 5.8 ]; then S=180; else S=100; fi
+printf 'vm.swappiness = %s\nvm.page-cluster = 0\n' "$S" | sudo tee /etc/sysctl.d/99-zram.conf
+sudo sysctl --system > /dev/null
+
+# 3. check
+swapon --show                               # expect only /dev/zram0
+sysctl vm.swappiness vm.page-cluster
 ```
 
-`PERCENT=50` makes the zram device half of RAM, measured before compression. lz4 is the
-fastest option, while `zstd` compresses better at more CPU cost. Most of what fills memory
-here is model weights, which compress poorly, so expect less headroom than the
-nominal size; watch `free -m` during the smoke test.
+- **`PERCENT=50`:** the zram device is half of RAM, measured before compression. lz4 is the
+  fastest algorithm, while `zstd` compresses better at more CPU cost. Most of what fills
+  memory here is model weights, which compress poorly, so expect less headroom than the
+  nominal size, and watch `free -m` during the smoke test.
+- **`vm.swappiness`:** Debian's default of 60 assumes swap goes to a slow disk. Swapping
+  to zram costs only CPU time to compress, while dropped file cache has to be re-read from
+  the SD card or eMMC. A high value (180, or 100 on kernels before 5.8) makes the kernel
+  compress idle memory first.
+- **`vm.page-cluster = 0`:** the kernel's default reads 8 pages ahead on every swap-in,
+  which helps on a disk but on zram just decompresses pages nobody asked for.
+- **Existing flash swap:** if `swapon --show` also lists a swap file or partition (some
+  images create one on the SD card or eMMC), switch it off now with `sudo swapoff <path>`
+  and permanently by removing its line from `/etc/fstab`.
 
-If `swapon --show` also lists a swap file or partition (some images create one on the SD
-card or eMMC), switch it off now with `sudo swapoff <path>` and permanently by removing
-its line from `/etc/fstab`.
-
-Swap activity also makes timing noisier. If a run swaps (`vmstat 1`, columns `si`/`so`),
-its job times are not comparable with runs that don't.
+Swappiness only decides *what* the kernel reclaims once memory runs short. It doesn't
+make swapping happen earlier. Ideally, a measured run never swaps: compression runs on
+whatever core needs the memory, which can be a worker core, and that adds noise to job
+times. Check with `vmstat 1` (columns `si`/`so`) during a run. A run that swapped is not
+comparable with one that didn't, so if runs swap, reduce memory use rather than relying on zram. Each of the four workers
+holds its own copy of the model whatever `--jobs` is, so the main remaining lever is the
+reconstruction size (`--height`/`--width`).
 
 ## 2. Install the code
 
