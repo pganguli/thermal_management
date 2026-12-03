@@ -71,8 +71,52 @@ After `pip install -e .` the same entry point is also available as `holosched`.
 Each run writes `results/<scheme>_<timestamp>/` with `jobs.csv`, `thermal.csv`,
 `control_ticks.csv`, `epochs.json` and `summary.json`.
 
-`--no-affinity --skip-start-window` gives a functional dry run on a machine
-without `sched_setaffinity`; it is not a valid measurement.
+## Dry run on a laptop
+
+The whole pipeline (DPRC, the workers, a scheme, logging and metrics) can be run on an
+x86-64 Linux laptop before using a board. It changes nothing on the laptop:
+`--no-affinity` skips every core-pinning call, `--skip-start-window` skips the warm-up
+spin, and without `--prepare-platform` no governor, clock or trip point is touched. The
+timings are not measurements.
+
+The venv mirrors the boards' old software: Python 3.9 with torch 1.7.1, as Debian
+bullseye ships for the Odroid XU4. (The Nano's Python 3.6 is not available from
+[uv](https://docs.astral.sh/uv/).)
+
+```bash
+uv venv --python 3.9 .venv && . .venv/bin/activate
+uv pip install --find-links https://download.pytorch.org/whl/torch_stable.html \
+    "torch==1.7.1+cpu" "torchvision==0.8.2+cpu" "numpy==1.19.5" "scipy==1.6.0" \
+    "scikit-image==0.18.1" "opencv-python-headless==4.5.1.48" "Pillow==8.1.2" \
+    tqdm autograd pytest pip setuptools wheel
+pip install --no-deps --no-build-isolation -e .
+pip install --no-deps pytorch-msssim==0.2.0
+# GCC >= 13 needs <cstdint> force-included to compile torch 1.7.1's bundled pybind11.
+# Keep Python's own CFLAGS: without their -DNDEBUG, a broken assert in DPRC's CompressAI
+# gets compiled and fails.
+CFLAGS="$(python -c 'import sysconfig; print(sysconfig.get_config_var("CFLAGS"))') -include cstdint" \
+    pip install --no-deps --no-build-isolation ./DPRC/external_libraries/compressai
+```
+
+Pick a CPU temperature sensor (on Intel, `x86_pkg_temp`) and run a scheme with short
+epochs, so the scheduler switches a few times:
+
+```bash
+for z in /sys/class/thermal/thermal_zone*; do echo "$z $(cat $z/type)"; done
+holosched --scheme threshold_dwell --thermal-path /sys/class/thermal/thermal_zoneN/temp \
+    --no-affinity --skip-start-window --jobs 400 --epoch-s 2 --save-recon --out-dir /tmp/dry-run
+```
+
+A good run exits with status 0 and prints `jobs 400/400` with no `ERROR` line. Its output
+folder has the usual CSV/JSON files and `recon/`. Two warnings are expected: the governor
+is not `performance` (nothing was prepared), and `weights missing=17`. Those 17 are
+parameters of the hyperprior's entropy model that the checkpoint lacks. DPRC fills them
+in identically in every process, so encoding and decoding still agree.
+
+The saved reconstruction at the default 256x144 is a blur. That is physics, not a bug:
+the hologram is 1.6 x 0.9 mm at DPRC's 6.4 um pixel pitch, which cannot form a sharp
+image 20 cm away. At DPRC's own resolution (`--height 1088 --width 1920 --jobs 8`) it
+reconstructs the input clearly, at about 100 times the compute per job.
 
 ## Schemes
 
