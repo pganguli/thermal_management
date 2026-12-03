@@ -39,7 +39,7 @@ from .board import (
     prepare_platform,
     wait_for_start_window,
 )
-from .dprc import ModelArgs, load_dprc, load_target_amplitude, server_encode
+from .dprc import SIZE_MULTIPLE, ModelArgs, load_dprc, load_target_amplitude, server_encode
 from .metrics import Metrics, compute_deadline_metrics, compute_thermal_metrics
 from .schemes import SCHEMES
 from .worker import edge_worker
@@ -149,8 +149,8 @@ def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
         default=paths.DEFAULT_IMAGES,
         help="an image file, or a folder whose images are used in turn",
     )
-    model.add_argument("--height", type=int, default=144)
-    model.add_argument("--width", type=int, default=256)
+    model.add_argument("--height", type=int, default=144, help=f"a multiple of {SIZE_MULTIPLE}")
+    model.add_argument("--width", type=int, default=256, help=f"a multiple of {SIZE_MULTIPLE}")
     model.add_argument("--prop-dist-cm", type=float, default=20.0)
     model.add_argument("--pixel-pitch-um", type=float, default=6.4)
 
@@ -159,7 +159,15 @@ def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
     sched.add_argument("--epsilon", type=float, default=None)
     sched.add_argument("--period-s", type=float, default=None, help="control period")
     sched.add_argument("--seed", type=int, default=None)
-    return p.parse_args(argv)
+    args = p.parse_args(argv)
+    for name in ("height", "width"):
+        value = getattr(args, name)
+        if value <= 0 or value % SIZE_MULTIPLE:
+            p.error(
+                f"--{name} must be a positive multiple of {SIZE_MULTIPLE} "
+                f"(DPRC's network needs it), got {value}"
+            )
+    return args
 
 
 def find_images(images: str) -> List[str]:

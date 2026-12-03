@@ -18,6 +18,10 @@ if TYPE_CHECKING:
 
 add_dprc_to_path()
 
+# Image height and width must be multiples of this, or DPRC's network fails with a
+# tensor size mismatch (checked: 144 and 160 work, 136 and 540 do not).
+SIZE_MULTIPLE = 16
+
 # (weights_path, channel, prop_dist_cm, pixel_pitch_um): the arguments of load_dprc.
 ModelArgs = Tuple[str, str, float, float]
 
