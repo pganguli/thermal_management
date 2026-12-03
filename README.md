@@ -1,4 +1,4 @@
-# paper_edition: thermal-aware scheduling for DPRC hologram reconstruction
+# thermal-aware scheduling for DPRC hologram reconstruction
 
 Experiment code for running the DPRC edge-reconstruction workload on a 4-core
 Jetson under different scheduling schemes, and measuring temperature and
@@ -11,7 +11,7 @@ one after another while the chosen scheme decides which cores they may use.
 ## Layout
 
 ```
-paper_edition/
+thermal_management/
 ├── run_holography.py          entry point (same as `python -m holosched`)
 ├── holosched/
 │   ├── cli.py                 argument parsing and the experiment run loop
@@ -38,7 +38,7 @@ The code looks for DPRC and the inputs one level up from this folder:
 ├── DPRC/codes/                DPRC code (networks.py, reconstruction.py, utils/)
 ├── DPRC/pretrain_networks/    model_r.pth, model_g.pth, model_b.pth
 ├── ICCD_2026/input.png        default input image
-└── paper_edition/             this project; results go to paper_edition/results/
+└── thermal_management/        this project; results go to thermal_management/results/
 ```
 
 Use `--weights`, `--images` and `--out-dir` to point elsewhere.

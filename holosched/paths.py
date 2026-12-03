@@ -6,7 +6,7 @@ This project expects to sit inside a larger checkout next to the DPRC code::
         DPRC/codes/                 DPRC model code (networks.py, reconstruction.py, utils/)
         DPRC/pretrain_networks/     model_r.pth, model_g.pth, model_b.pth
         ICCD_2026/input.png         default input image
-        paper_edition/              this project
+        thermal_management/         this project
             results/                default output folder
 """
 import os
