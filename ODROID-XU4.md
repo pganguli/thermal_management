@@ -29,7 +29,7 @@ active trips are never touched. Override with `--lifted-trip`.
 
 ```bash
 sudo apt update
-sudo apt install -y git tmux build-essential python3-dev python3-venv python3-pip \
+sudo apt install -y git git-lfs tmux build-essential python3-dev python3-venv python3-pip \
     python3-numpy python3-pil python3-scipy python3-skimage python3-opencv python3-tqdm \
     python3-torch python3-torchvision libtorch-dev pybind11-dev
 ```
@@ -86,9 +86,14 @@ reconstruction size (`--height`/`--width`).
 
 ## 2. Install the code
 
+The trained weights (`DPRC/pretrain_networks/model_{r,g,b}.pth`, about 30 MB each) are
+stored with Git LFS, so set up git-lfs before cloning:
+
 ```bash
+git lfs install            # once per user; makes clone/pull fetch LFS files
 git clone -b odroid-xu4 https://github.com/pganguli/thermal_management.git
 cd thermal_management
+ls -l DPRC/pretrain_networks/   # three ~30 MB files; ~130-byte files mean run `git lfs pull`
 python3 -m venv --system-site-packages .venv
 . .venv/bin/activate
 
@@ -97,12 +102,6 @@ pip install --no-deps --no-build-isolation -e .
 pip install --no-deps --no-build-isolation ./DPRC/external_libraries/compressai
 pip install --no-deps pytorch-msssim==0.2.0
 pip install autograd
-```
-
-Copy the trained weights from your workstation; they are not in git:
-
-```bash
-scp model_r.pth model_g.pth model_b.pth odroid:thermal_management/DPRC/pretrain_networks/
 ```
 
 Check that everything imports, including the compiled extension:
