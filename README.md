@@ -28,7 +28,7 @@ thermal_management/
 │       ├── threshold_dwell.py
 │       └── predictive_headroom.py
 ├── tests/                     unit tests (no Jetson, torch or DPRC needed)
-├── data/input.png             default input image
+├── data/input.jpg             default input image
 ├── DPRC/                      vendored DPRC code and its modified CompressAI (see below)
 ├── setup.cfg, setup.py        package metadata (setup.cfg, so Python 3.6 setuptools can read it)
 └── pyproject.toml             build system, ruff and ty config
@@ -51,8 +51,10 @@ from it. Before the first run:
    [Git LFS](https://git-lfs.com). Install `git-lfs` before cloning, or run `git lfs pull`
    afterwards; without it the files are ~130-byte pointer stubs and loading them fails.
 
-The default input is `data/input.png` and results go to `results/`; use `--weights`,
-`--images` and `--out-dir` to point elsewhere.
+The default input is `data/input.jpg` and results go to `results/`; use `--weights`,
+`--images` and `--out-dir` to point elsewhere. `--images` also takes a folder, whose
+`.png`/`.jpg`/`.jpeg`/`.bmp` files are used in turn (job *k* gets image *k* mod *n*), so
+`--images data/` runs over every image added there.
 
 ## Running
 
