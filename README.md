@@ -37,7 +37,9 @@ thermal_management/
 ## DPRC
 
 `DPRC/` is the upstream DPRC code ([Wang et al., SIGGRAPH 2022](https://dl.acm.org/doi/10.1145/3528223.3530070)),
-vendored as received, so it is excluded from ruff and ty. holosched puts
+vendored as received apart from dropping its sample images (`DPRC/data/`) and stray
+backup files, so it is excluded from ruff and ty. To train or run DPRC's own tests,
+download DIV2K as `DPRC/README.md` describes. holosched puts
 `DPRC/codes` on `sys.path` and imports `networks`, `reconstruction` and `utils.utils`
 from it. Before the first run:
 
