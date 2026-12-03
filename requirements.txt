@@ -1,7 +1,0 @@
-# Runtime (on the Jetson). DPRC has its own requirements as well.
-torch
-numpy
-Pillow
-
-# Tests
-pytest

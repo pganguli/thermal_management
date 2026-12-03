@@ -49,7 +49,7 @@ Use `--weights`, `--images` and `--out-dir` to point elsewhere.
 ## Running
 
 ```bash
-pip install -e .                  # plus DPRC's own requirements; or: pip install -r requirements.txt
+pip install -e .                  # plus DPRC's own requirements
 
 # one scheme, configuring governor/clock/trip points for it (needs sudo)
 python run_holography.py --scheme threshold_dwell --prepare-platform

@@ -20,6 +20,7 @@ import glob
 import json
 import multiprocessing as mp
 import os
+import queue
 import sys
 import threading
 import time
@@ -297,7 +298,7 @@ def main(argv: Optional[Sequence[str]] = None) -> None:
         while not (stop.is_set() and result_q.empty()):
             try:
                 msg = result_q.get(timeout=0.2)
-            except Exception:
+            except queue.Empty:
                 continue
             if msg[0] == "job":
                 _, w, job_id, image_index, t_start, t_end, cores_now = msg
