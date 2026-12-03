@@ -3,7 +3,7 @@
 Everything is relative to the repository root::
 
     DPRC/codes/                 DPRC model code (networks.py, reconstruction.py, utils/)
-    DPRC/pretrain_networks/     model_r.pth, model_g.pth, model_b.pth (not in git)
+    DPRC/pretrain_networks/     model_r.pth, model_g.pth, model_b.pth (Git LFS)
     data/input.png              default input image
     results/                    default output folder (not in git)
 """

@@ -48,8 +48,9 @@ from it. Before the first run:
    the bitstreams correctly): `pip install DPRC/external_libraries/compressai`.
    DPRC also needs `opencv-python`, `scipy`, `scikit-image`, `torchvision`, `tqdm`
    and `autograd`; see `DPRC/environment_dprc.yaml`.
-2. Put the trained weights (not in git) in `DPRC/pretrain_networks/` as
-   `model_r.pth`, `model_g.pth`, `model_b.pth`.
+2. The trained weights, `DPRC/pretrain_networks/model_{r,g,b}.pth`, are stored with
+   [Git LFS](https://git-lfs.com). Install `git-lfs` before cloning, or run `git lfs pull`
+   afterwards; without it the files are ~130-byte pointer stubs and loading them fails.
 
 The default input is `data/input.png` and results go to `results/`; use `--weights`,
 `--images` and `--out-dir` to point elsewhere.

@@ -9,9 +9,10 @@ venv/
 # Experiment outputs
 results/
 
-# Model weights and data (kept outside this repo)
+# Model weights: only DPRC's trained ones are tracked, through Git LFS (see .gitattributes)
 *.pth
 *.pt
+!DPRC/pretrain_networks/*.pth
 
 # Editors / OS
 .vscode/
